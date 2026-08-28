@@ -34,6 +34,7 @@ func Run(ctx context.Context, srcs []sources.Source) models.Snapshot {
 				ID:        s.ID(),
 				Name:      s.Name(),
 				FetchedAt: started,
+				Games:     len(games),
 			}
 			if err != nil {
 				st.OK = false

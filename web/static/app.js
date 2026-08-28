@@ -196,9 +196,66 @@
     return !x || x === "nfl" || x === "nfl preseason";
   }
 
+  function isNcaafLeague(league) {
+    const x = lettersOnly(league);
+    return x === "ncaaf" || x === "ncaafootball" || x === "cfb" || x === "collegefootball";
+  }
+
+  function lettersOnly(s) {
+    return (s || "").toLowerCase().replace(/[^a-z]/g, "");
+  }
+
   function groupingLeague(league) {
     if (isNflLeague(league)) return "nfl";
+    if (isNcaafLeague(league)) return "ncaafootball";
     return (league || "").toLowerCase();
+  }
+
+  function displayLeague(league) {
+    const key = groupingLeague(league);
+    if (key === "nfl") return "NFL";
+    if (key === "ncaafootball") return "NCAA Football";
+    return (league || "").trim();
+  }
+
+  // Strip common mascot suffixes so "Ohio State Buckeyes" and "Ohio ST" group.
+  const NCAAF_MASCOT_KEYS = [
+    "tarheels", "hornedfrogs", "fightingirish", "crimsontide", "bluedevils",
+    "goldengophers", "nittanylions", "demondeacons", "sundevils", "redraiders",
+    "meangreen", "goldeneagles", "goldenflashes", "rainbowwarriors", "yellowjackets",
+    "razorbacks", "midshipmen", "blackknights", "runninrebels", "aztecs",
+    "buckeyes", "wolverines", "sooners", "longhorns", "bulldogs", "tigers",
+    "wildcats", "eagles", "panthers", "cougars", "spartans", "trojans",
+    "cardinal", "cardinals", "seminoles", "gators", "volunteers", "commodores",
+    "rebels", "aggies", "wolfpack", "hurricanes", "knights", "cowboys",
+    "mountaineers", "jayhawks", "cyclones", "hawkeyes", "badgers", "boilermakers",
+    "hoosiers", "terrapins", "hokies", "orange", "bruins", "utes", "buffaloes",
+    "bison", "lumberjacks", "mustangs", "hawks", "skyhawks", "terriers",
+    "spiders", "colonials", "seahawks", "bengals", "vandals", "camels",
+    "bears", "lions", "owls", "pirates", "miners", "rockets", "chippewas",
+    "thunderingherd", "rainbows", "warriors", "paladins", "gamecocks",
+    "fightingcamels", "hornets", "penguins", "redhawks", "bearcats",
+    "leathernecks", "salukis", "racers", "redwolves", "hilltoppers",
+    "blazers", "privateers", "greenwave", "demon", "deacons",
+  ].sort((a, b) => b.length - a.length);
+
+  function ncaafSchoolKey(name) {
+    let s = (name || "")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/\./g, " ");
+    s = s.replace(/^university of /g, " ");
+    s = s.replace(/ university$/g, " ");
+    s = s.replace(/\bst\b/g, "state");
+    s = s.replace(/\bof\b/g, " ");
+    let compact = s.replace(/[^a-z0-9]/g, "");
+    for (const m of NCAAF_MASCOT_KEYS) {
+      if (compact.endsWith(m) && compact.length > m.length + 2) {
+        compact = compact.slice(0, -m.length);
+        break;
+      }
+    }
+    return compact;
   }
 
   function teamAbbr(abbr, name, league) {
@@ -206,6 +263,12 @@
     // publisher uses an ambiguous code (e.g. Action Network "LA" for Rams).
     // Only apply the NFL alias map to NFL (or untagged) reports so MLB/NBA
     // teams like CLE / DET / SEA do not collapse onto Browns / Lions / Seahawks.
+    if (isNcaafLeague(league)) {
+      const school = ncaafSchoolKey(name);
+      if (school) return school;
+      if (abbr) return String(abbr).toUpperCase();
+      return "unk";
+    }
     if (isNflLeague(league)) {
       if (abbr) {
         const fromAbbr = NFL_TEAM_ABBR[normalizeTeamKey(abbr)];
@@ -266,7 +329,7 @@
           home: g.home_team,
           awayAbbr: teamAbbr(g.away_abbr, g.away_team, g.league),
           homeAbbr: teamAbbr(g.home_abbr, g.home_team, g.league),
-          league: g.league || "",
+          league: displayLeague(g.league) || g.league || "",
           start: g.start_time,
           reports: [],
         };
@@ -276,7 +339,7 @@
       found.away = preferDisplayName(found.away, g.away_team);
       found.home = preferDisplayName(found.home, g.home_team);
       if (!found.start && g.start_time) found.start = g.start_time;
-      if (!found.league && g.league) found.league = g.league;
+      if (g.league) found.league = displayLeague(g.league) || g.league;
     }
     const groups = [...byKey.values()];
     for (const grp of groups) {
@@ -533,7 +596,7 @@
     for (const g of snapshot.games || []) {
       let name = (g.league || "").trim();
       if (!name) continue;
-      if (isNflLeague(name)) name = "NFL";
+      name = displayLeague(name);
       const key = groupingLeague(name);
       if (!seen.has(key)) seen.set(key, name);
     }

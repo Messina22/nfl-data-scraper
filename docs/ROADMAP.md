@@ -61,12 +61,12 @@ Without this, alerts and “what changed since this morning” are guesswork.
 
 ### 7. Multi-sport on Action, VSiN, and Covers
 
-DK Network already paginates every sport on their board. The other three collectors are hardcoded to NFL (`/nfl`, `sport=NFL`, Covers `/nfl/overall`). The dashboard sport filter is ready.
+NCAA football is wired on Action (`/ncaaf`), VSiN (`sport=CFB`), and Covers (`/ncaaf/overall`), grouped with DK Network under the **NCAA Football** sport filter. MLB / NBA / NHL are still NFL-hardcoded on those three collectors. DK Network already paginates every sport on their board.
 
-- Action Network: same v2 scoreboard URLs with `mlb` / `nba` / `nhl` (and college if the API allows)
-- VSiN: `sport=` already a query param
+- Action Network: same v2 scoreboard URLs with `mlb` / `nba` / `nhl`
+- VSiN: `sport=` already a query param (`MLB`, `NBA`, `NHL`)
 - Covers: consensus URLs per league
-- Non-NFL team matching: `NFL_TEAM_ABBR` is NFL-only on purpose (so CLE does not become the Browns). MLB/NBA/NHL need their own alias maps or grouping will miss rematches across sources
+- Non-football team matching: `NFL_TEAM_ABBR` is NFL-only on purpose (so CLE does not become the Browns). MLB/NBA/NHL need their own alias maps or grouping will miss rematches across sources
 
 ### 8. Action Network PRO session UX
 

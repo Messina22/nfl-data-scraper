@@ -1,6 +1,6 @@
 # NFL Splitboard
 
-Collect and display **betting splits** — percentage of **bets** and **money (handle)** on moneyline, spread, and over/under — from multiple publicly reported sources. NFL remains covered by VSiN, Action Network, and Covers; **DraftKings Network** adds first-party splits across every sport on their board (NFL, MLB, NBA, NHL, college, soccer, and more).
+Collect and display **betting splits** — percentage of **bets** and **money (handle)** on moneyline, spread, and over/under — from multiple publicly reported sources. **NFL** and **NCAA football** are collected from VSiN, Action Network, and Covers; **DraftKings Network** adds first-party splits across every sport on their board (NFL, NCAA football, MLB, NBA, NHL, soccer, and more).
 
 ## Features
 
@@ -17,10 +17,10 @@ Collect and display **betting splits** — percentage of **bets** and **money (h
 | Source | What it reports |
 |--------|-----------------|
 | **DraftKings Network** | First-party Sportsbook **handle %** and **bets %** for spread / total / moneyline, collected for every sport listed on [their splits board](https://dknetwork.draftkings.com/draftkings-sportsbook-betting-splits/) (not MLB-only) |
-| **VSiN (DraftKings)** | NFL spread / total / moneyline **handle %** and **bets %** |
-| **VSiN (Circa)** | Same NFL markets from Circa’s reported board |
-| **Action Network** | NFL public betting API (`bet %` / `money %`); with PRO cookie also attaches `pro_insights` (lean / grade / edge) from game projections |
-| **Covers Consensus** | Contest consensus picks when Covers publishes NFL matchup rows |
+| **VSiN (DraftKings)** | NFL and NCAA football spread / total / moneyline **handle %** and **bets %** |
+| **VSiN (Circa)** | Same NFL and NCAA football markets from Circa’s reported board |
+| **Action Network** | NFL and NCAA football public betting API (`bet %` / `money %`); with PRO cookie also attaches `pro_insights` (lean / grade / edge) from game projections |
+| **Covers Consensus** | Contest consensus picks when Covers publishes NFL or NCAA football matchup rows |
 
 Additional sources can be added under `internal/sources/` and registered in `registry.go`.
 
@@ -71,9 +71,9 @@ go run .
 
 When the token is set, the Action Network collector:
 
-- Sends it as the `Authorization` header on `.../web/v2/scoreboard/publicbetting/nfl?periods=event`
+- Sends it as the `Authorization` header on `.../web/v2/scoreboard/publicbetting/{nfl|ncaaf}?periods=event`
 - Parses v2 `markets.<book>.event.{spread,total,moneyline}[].bet_info.{tickets,money}.percent`
-- Also fetches `.../web/v2/scoreboard/gameprojections/nfl?periods=event` and maps lean / grade / edge into `pro_insights` when present
+- Also fetches `.../web/v2/scoreboard/gameprojections/{nfl|ncaaf}?periods=event` and maps lean / grade / edge into `pro_insights` when present
 - Soft-fails projections: if splits populate but projections fail, splits still return
 - Surfaces a clear “refresh ACTION_NETWORK_COOKIE” error on 401/403 or still-empty paywalled fields
 
