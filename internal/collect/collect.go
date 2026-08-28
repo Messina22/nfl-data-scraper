@@ -34,6 +34,7 @@ func Run(ctx context.Context, srcs []sources.Source) models.Snapshot {
 				ID:        s.ID(),
 				Name:      s.Name(),
 				FetchedAt: started,
+				Games:     len(games),
 			}
 			if err != nil {
 				st.OK = false
@@ -41,7 +42,6 @@ func Run(ctx context.Context, srcs []sources.Source) models.Snapshot {
 				log.Printf("source %s: %v", s.ID(), err)
 			} else {
 				st.OK = true
-				st.Games = len(games)
 				log.Printf("source %s: %d games", s.ID(), len(games))
 			}
 			ch <- result{status: st, games: games}

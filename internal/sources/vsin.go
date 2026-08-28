@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -38,16 +39,44 @@ func (v *VSiN) Name() string {
 	return "VSiN (" + v.BookName + ")"
 }
 
-func (v *VSiN) pageURL() string {
+type vsinSport struct {
+	Code   string
+	League string
+}
+
+var vsinSports = []vsinSport{
+	{Code: "NFL", League: LeagueNFL},
+	{Code: "CFB", League: LeagueNCAAF},
+}
+
+func (v *VSiN) pageURL(sport string) string {
+	if sport == "" {
+		sport = "NFL"
+	}
 	q := url.Values{}
 	q.Set("source", v.BookCode)
-	q.Set("sport", "NFL")
+	q.Set("sport", sport)
 	q.Set("display", "table")
 	return "https://data.vsin.com/betting-splits/?" + q.Encode()
 }
 
 func (v *VSiN) Collect(ctx context.Context) ([]models.GameSplits, error) {
-	page := v.pageURL()
+	results := make([]leagueResult, len(vsinSports))
+	var wg sync.WaitGroup
+	for i, sp := range vsinSports {
+		wg.Add(1)
+		go func(i int, sp vsinSport) {
+			defer wg.Done()
+			games, err := v.collectSport(ctx, sp)
+			results[i] = leagueResult{games: games, err: err, label: sp.League}
+		}(i, sp)
+	}
+	wg.Wait()
+	return combineLeagueResults("VSiN "+v.BookName, results)
+}
+
+func (v *VSiN) collectSport(ctx context.Context, sp vsinSport) ([]models.GameSplits, error) {
+	page := v.pageURL(sp.Code)
 	body, finalURL, err := v.client.Get(ctx, page)
 	if err != nil {
 		return nil, err
@@ -59,6 +88,11 @@ func (v *VSiN) Collect(ctx context.Context) ([]models.GameSplits, error) {
 	}
 
 	now := time.Now().UTC()
+	out := parseVSiNDocument(doc, now, finalURL, v.ID(), v.Name(), v.BookName, CanonicalLeague(sp.League))
+	return out, nil
+}
+
+func parseVSiNDocument(doc *goquery.Document, now time.Time, finalURL, sourceID, sourceName, book, league string) []models.GameSplits {
 	var out []models.GameSplits
 	doc.Find("table.sp-table tbody").Each(func(_ int, tbody *goquery.Selection) {
 		var pending *vsinRow
@@ -83,10 +117,10 @@ func (v *VSiN) Collect(ctx context.Context) ([]models.GameSplits, error) {
 				gameCode = home.gameCode
 			}
 			gs := models.GameSplits{
-				SourceID:   v.ID(),
-				SourceName: v.Name(),
-				Book:       v.BookName,
-				League:     "NFL",
+				SourceID:   sourceID,
+				SourceName: sourceName,
+				Book:       book,
+				League:     league,
 				ExternalID: gameCode,
 				AwayTeam:   away.team,
 				HomeTeam:   home.team,
@@ -122,11 +156,7 @@ func (v *VSiN) Collect(ctx context.Context) ([]models.GameSplits, error) {
 			out = append(out, gs)
 		})
 	})
-
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no VSiN NFL splits rows found for book %s (page may be empty or markup changed)", v.BookCode)
-	}
-	return out, nil
+	return out
 }
 
 type vsinRow struct {
@@ -147,6 +177,11 @@ func parseVSiNRow(sel *goquery.Selection) vsinRow {
 	var r vsinRow
 	if btn := sel.Find("button.sp-act-history"); btn.Length() > 0 {
 		r.gameCode, _ = btn.Attr("data-gamecode")
+	}
+	if r.gameCode == "" {
+		if btn := sel.Find("button[data-gamecode]").First(); btn.Length() > 0 {
+			r.gameCode, _ = btn.Attr("data-gamecode")
+		}
 	}
 	r.team = strings.TrimSpace(sel.Find("td.sp-cell-team").Text())
 	cells := sel.Find("td")
@@ -214,6 +249,7 @@ func parseAmericanOdds(s string) *int {
 		return nil
 	}
 	s = strings.ReplaceAll(s, "−", "-")
+	s = strings.ReplaceAll(s, ",", "")
 	n, err := strconv.Atoi(s)
 	if err != nil {
 		return nil
@@ -221,7 +257,7 @@ func parseAmericanOdds(s string) *int {
 	return &n
 }
 
-// game codes look like 20260909NFL00061 → 2026-09-09
+// game codes look like 20260909NFL00061 or 20260827CFB00247 → date prefix
 func parseVSiNGameTime(code string) *time.Time {
 	if len(code) < 8 {
 		return nil

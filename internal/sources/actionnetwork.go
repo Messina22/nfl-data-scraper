@@ -23,7 +23,7 @@ type ActionNetwork struct {
 
 func NewActionNetwork(token string) *ActionNetwork {
 	c := httpx.New(45 * time.Second)
-	c.Referer = "https://www.actionnetwork.com/nfl/public-betting"
+	c.Referer = "https://www.actionnetwork.com/"
 	c.Origin = "https://www.actionnetwork.com"
 	token = strings.TrimSpace(token)
 	// Accept either the raw JWT or a mistaken "Bearer <jwt>" paste.
@@ -37,38 +37,84 @@ func NewActionNetwork(token string) *ActionNetwork {
 func (a *ActionNetwork) ID() string   { return "action-network" }
 func (a *ActionNetwork) Name() string { return "Action Network" }
 
-const (
-	// Live site uses v2. bookIds are optional; response includes consensus book 15 with public splits.
-	actionPublicBettingURL   = "https://api.actionnetwork.com/web/v2/scoreboard/publicbetting/nfl?periods=event"
-	actionGameProjectionsURL = "https://api.actionnetwork.com/web/v2/scoreboard/gameprojections/nfl?periods=event"
-	actionPublicBettingPage  = "https://www.actionnetwork.com/nfl/public-betting"
-	actionProjectionsPage    = "https://www.actionnetwork.com/nfl/projections"
-	actionAuthExpiredMessage = "Action Network auth failed or token expired — refresh ACTION_NETWORK_COOKIE (JWT from the authorization request header)"
-)
+const actionAuthExpiredMessage = "Action Network auth failed or token expired — refresh ACTION_NETWORK_COOKIE (JWT from the authorization request header)"
+
+type actionLeague struct {
+	Slug   string
+	League string
+}
+
+var actionLeagues = []actionLeague{
+	{Slug: "nfl", League: LeagueNFL},
+	{Slug: "ncaaf", League: LeagueNCAAF},
+}
+
+func actionPublicBettingURL(slug string) string {
+	return "https://api.actionnetwork.com/web/v2/scoreboard/publicbetting/" + slug + "?periods=event"
+}
+
+func actionGameProjectionsURL(slug string) string {
+	return "https://api.actionnetwork.com/web/v2/scoreboard/gameprojections/" + slug + "?periods=event"
+}
+
+func actionPublicBettingPage(slug string) string {
+	return "https://www.actionnetwork.com/" + slug + "/public-betting"
+}
 
 func (a *ActionNetwork) Collect(ctx context.Context) ([]models.GameSplits, error) {
-	body, _, err := a.client.Get(ctx, actionPublicBettingURL)
+	results := make([]leagueResult, len(actionLeagues))
+	var payloadGames int
+	for i, lg := range actionLeagues {
+		games, n, err := a.collectLeague(ctx, lg)
+		payloadGames += n
+		results[i] = leagueResult{games: games, err: err, label: lg.League}
+	}
+	out, err := combineLeagueResults("Action Network", results)
+	if len(out) > 0 {
+		return out, err
+	}
+	if a.token != "" {
+		for _, r := range results {
+			if r.err != nil && isHTTPAuthError(r.err) {
+				return nil, fmt.Errorf("%s", actionAuthExpiredMessage)
+			}
+		}
+		return nil, fmt.Errorf("%s (publicbetting returned %d games with empty bet/money fields)", actionAuthExpiredMessage, payloadGames)
+	}
+	if payloadGames == 0 && err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("action network scoreboards reachable (%d games) but bet/money split fields are empty (often paywalled or unavailable in preseason)", payloadGames)
+}
+
+func (a *ActionNetwork) collectLeague(ctx context.Context, lg actionLeague) ([]models.GameSplits, int, error) {
+	body, _, err := a.client.Get(ctx, actionPublicBettingURL(lg.Slug))
 	if err != nil {
 		if a.token != "" && isHTTPAuthError(err) {
-			return nil, fmt.Errorf("%s", actionAuthExpiredMessage)
+			return nil, 0, fmt.Errorf("%s", actionAuthExpiredMessage)
 		}
-		return nil, err
+		return nil, 0, err
 	}
 
 	var payload actionScoreboard
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("decode action network json: %w", err)
+		return nil, 0, fmt.Errorf("decode action network json: %w", err)
 	}
 
 	insightsByGame := map[int][]models.ProInsight{}
 	if a.token != "" {
-		if insights, perr := a.fetchProInsights(ctx); perr == nil {
+		if insights, perr := a.fetchProInsights(ctx, lg.Slug); perr == nil {
 			insightsByGame = insights
 		}
 		// Projection failures are soft: splits still return when populated.
 	}
 
 	now := time.Now().UTC()
+	out := actionGamesFromScoreboard(payload, now, a.ID(), a.Name(), CanonicalLeague(lg.League), actionPublicBettingPage(lg.Slug), insightsByGame)
+	return out, len(payload.Games), nil
+}
+
+func actionGamesFromScoreboard(payload actionScoreboard, now time.Time, sourceID, sourceName, league, pageURL string, insightsByGame map[int][]models.ProInsight) []models.GameSplits {
 	var out []models.GameSplits
 	for _, g := range payload.Games {
 		away, home := actionTeams(g)
@@ -77,10 +123,10 @@ func (a *ActionNetwork) Collect(ctx context.Context) ([]models.GameSplits, error
 		}
 		markets := actionMarketsFromGame(away, home, g)
 		gs := models.GameSplits{
-			SourceID:    a.ID(),
-			SourceName:  a.Name(),
+			SourceID:    sourceID,
+			SourceName:  sourceName,
 			Book:        "Action Network Consensus",
-			League:      "NFL",
+			League:      league,
 			ExternalID:  fmt.Sprintf("%d", g.ID),
 			AwayTeam:    away.FullName,
 			HomeTeam:    home.FullName,
@@ -90,7 +136,7 @@ func (a *ActionNetwork) Collect(ctx context.Context) ([]models.GameSplits, error
 			Week:        g.Week,
 			SeasonType:  g.Type,
 			FetchedAt:   now,
-			URL:         actionPublicBettingPage,
+			URL:         pageURL,
 			Markets:     markets,
 			ProInsights: insightsByGame[g.ID],
 		}
@@ -107,23 +153,11 @@ func (a *ActionNetwork) Collect(ctx context.Context) ([]models.GameSplits, error
 		}
 		out = append(out, gs)
 	}
-
-	if len(out) == 0 {
-		if a.token != "" {
-			return nil, fmt.Errorf("%s (publicbetting returned %d games with empty bet/money fields)", actionAuthExpiredMessage, len(payload.Games))
-		}
-		return nil, fmt.Errorf("action network NFL scoreboard reachable (%d games) but bet/money split fields are empty (often paywalled or unavailable in preseason)", len(payload.Games))
-	}
-	return out, nil
+	return out
 }
 
-func (a *ActionNetwork) fetchProInsights(ctx context.Context) (map[int][]models.ProInsight, error) {
-	// Use projections page referer for this call.
-	prev := a.client.Referer
-	a.client.Referer = actionProjectionsPage
-	defer func() { a.client.Referer = prev }()
-
-	body, _, err := a.client.Get(ctx, actionGameProjectionsURL)
+func (a *ActionNetwork) fetchProInsights(ctx context.Context, slug string) (map[int][]models.ProInsight, error) {
+	body, _, err := a.client.Get(ctx, actionGameProjectionsURL(slug))
 	if err != nil {
 		return nil, err
 	}

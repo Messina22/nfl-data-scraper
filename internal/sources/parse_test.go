@@ -22,8 +22,8 @@ func TestParsePctAndLine(t *testing.T) {
 	if got := parseAmericanOdds("+160"); got == nil || *got != 160 {
 		t.Fatalf("odds +160 = %v", got)
 	}
-	if got := parseAmericanOdds("-192"); got == nil || *got != -192 {
-		t.Fatalf("odds -192 = %v", got)
+	if got := parseAmericanOdds("+1,600"); got == nil || *got != 1600 {
+		t.Fatalf("odds +1,600 = %v", got)
 	}
 }
 
@@ -32,13 +32,36 @@ func TestParseVSiNGameTime(t *testing.T) {
 	if tm == nil || tm.Format("2006-01-02") != "2026-09-09" {
 		t.Fatalf("unexpected time %v", tm)
 	}
+	cfb := parseVSiNGameTime("20260827CFB00247")
+	if cfb == nil || cfb.Format("2006-01-02") != "2026-08-27" {
+		t.Fatalf("unexpected CFB time %v", cfb)
+	}
 }
 
 func TestVSiNPageURL(t *testing.T) {
 	v := NewVSiN("DK", "DraftKings")
-	u := v.pageURL()
+	u := v.pageURL("NFL")
 	if !strings.Contains(u, "source=DK") || !strings.Contains(u, "sport=NFL") {
 		t.Fatalf("bad url %s", u)
+	}
+	cfb := v.pageURL("CFB")
+	if !strings.Contains(cfb, "sport=CFB") {
+		t.Fatalf("bad cfb url %s", cfb)
+	}
+}
+
+func TestCanonicalLeague(t *testing.T) {
+	if got := CanonicalLeague("CFB"); got != LeagueNCAAF {
+		t.Fatalf("CFB → %q", got)
+	}
+	if got := CanonicalLeague("ncaaf"); got != LeagueNCAAF {
+		t.Fatalf("ncaaf → %q", got)
+	}
+	if got := CanonicalLeague("NCAA Football"); got != LeagueNCAAF {
+		t.Fatalf("NCAA Football → %q", got)
+	}
+	if got := CanonicalLeague("NFL Preseason"); got != "NFL Preseason" {
+		t.Fatalf("should leave NFL Preseason alone, got %q", got)
 	}
 }
 
@@ -56,7 +79,7 @@ func TestParseCoversGameBoxNestedPercents(t *testing.T) {
 		t.Fatal(err)
 	}
 	box := doc.Find(".covers-CoversConsensusDetails-gameBox")
-	g, ok := parseCoversGameBox(box, time.Now().UTC(), "http://example", "covers-consensus", "Covers")
+	g, ok := parseCoversGameBox(box, time.Now().UTC(), "http://example", "covers-consensus", "Covers", LeagueNFL)
 	if !ok {
 		t.Fatal("expected parse ok")
 	}
@@ -67,6 +90,9 @@ func TestParseCoversGameBoxNestedPercents(t *testing.T) {
 	home := *g.Markets[0].Sides[1].BetPct
 	if away != 62 || home != 38 {
 		t.Fatalf("got %v/%v, want 62/38", away, home)
+	}
+	if g.League != LeagueNFL {
+		t.Fatalf("league %q", g.League)
 	}
 }
 
@@ -82,9 +108,159 @@ func TestParseCoversGameBoxRejectsDuplicateSides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ok := parseCoversGameBox(doc.Find(".covers-CoversConsensusDetails-gameBox"), time.Now().UTC(), "", "covers-consensus", "Covers")
+	_, ok := parseCoversGameBox(doc.Find(".covers-CoversConsensusDetails-gameBox"), time.Now().UTC(), "", "covers-consensus", "Covers", LeagueNFL)
 	if ok {
 		t.Fatal("expected reject when sides do not sum near 100")
+	}
+}
+
+func TestParseCoversTableRowNCAAF(t *testing.T) {
+	html := `
+	<table><tbody>
+	<tr>
+	  <td class="covers-CoversConsensus-table--matchupColumn">
+	    <span class="covers-CoversConsensus-table--league"><a href="/consensus/pickleaders/ncaaf">NCAAF</a></span>
+	    <span class="covers-CoversConsensus-table--teamBlock">
+	      <img alt="Idaho Vandals Picks" src="x.png">
+	      <a title="Idaho">Idaho</a>
+	    </span>
+	    <span class="covers-CoversConsensus-table--teamBlock2">
+	      <img alt="Cal. Poly - SLO Mustangs Picks" src="y.png">
+	      <a title="Cal. Poly - SLO">Cp</a>
+	    </span>
+	  </td>
+	  <td>Sat. Aug 29<br />5:30 pm ET</td>
+	  <td>
+	    <span class="covers-CoversConsensus-consensusTable--high"><span>76%</span></span>
+	    <br />
+	    <span class="covers-CoversConsensus-consensusTable--low"><span>24%</span></span>
+	  </td>
+	</tr>
+	</tbody></table>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)
+	games := parseCoversDocument(doc, now, "http://example/ncaaf", "covers-consensus", "Covers", LeagueNCAAF)
+	if len(games) != 1 {
+		t.Fatalf("games=%d", len(games))
+	}
+	g := games[0]
+	if g.League != LeagueNCAAF {
+		t.Fatalf("league %q", g.League)
+	}
+	if g.AwayTeam != "Idaho Vandals" || g.HomeTeam != "Cal. Poly - SLO Mustangs" {
+		t.Fatalf("teams %q @ %q", g.AwayTeam, g.HomeTeam)
+	}
+	away := *g.Markets[0].Sides[0].BetPct
+	home := *g.Markets[0].Sides[1].BetPct
+	if away != 76 || home != 24 {
+		t.Fatalf("percents should follow document/team order, got %v/%v", away, home)
+	}
+	if g.StartTime == nil {
+		t.Fatal("expected parsed start time")
+	}
+}
+
+func TestParseVSiNDocumentCFB(t *testing.T) {
+	html := `
+	<table class="sp-table"><tbody>
+	<tr class="sp-row">
+	  <td class="sp-cell-action"><button class="sp-act-history" data-gamecode="20260829CFB00001"></button></td>
+	  <td class="sp-cell-team"><a class="sp-team-link">Ohio ST</a></td>
+	  <td><span class="sp-badge sp-badge-line">-7.5</span></td>
+	  <td><span class="sp-badge">40%</span></td>
+	  <td><span class="sp-badge">55%</span></td>
+	  <td><span class="sp-badge sp-badge-line">48.5</span></td>
+	  <td><span class="sp-badge">60%</span></td>
+	  <td><span class="sp-badge">70%</span></td>
+	  <td><span class="sp-badge sp-badge-line">-280</span></td>
+	  <td><span class="sp-badge">45%</span></td>
+	  <td><span class="sp-badge">62%</span></td>
+	</tr>
+	<tr class="sp-row">
+	  <td class="sp-cell-action"><button class="sp-act-count" data-gamecode="20260829CFB00001"></button></td>
+	  <td class="sp-cell-team"><a class="sp-team-link">Texas</a></td>
+	  <td><span class="sp-badge sp-badge-line">+7.5</span></td>
+	  <td><span class="sp-badge">60%</span></td>
+	  <td><span class="sp-badge">45%</span></td>
+	  <td><span class="sp-badge sp-badge-line">48.5</span></td>
+	  <td><span class="sp-badge">40%</span></td>
+	  <td><span class="sp-badge">30%</span></td>
+	  <td><span class="sp-badge sp-badge-line">+1,600</span></td>
+	  <td><span class="sp-badge">55%</span></td>
+	  <td><span class="sp-badge">38%</span></td>
+	</tr>
+	</tbody></table>`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	games := parseVSiNDocument(doc, time.Now().UTC(), "http://example", "vsin-dk", "VSiN (DraftKings)", "DraftKings", LeagueNCAAF)
+	if len(games) != 1 {
+		t.Fatalf("games=%d", len(games))
+	}
+	g := games[0]
+	if g.League != LeagueNCAAF || g.AwayTeam != "Ohio ST" || g.HomeTeam != "Texas" {
+		t.Fatalf("meta %+v", g)
+	}
+	if g.StartTime == nil || g.StartTime.Format("2006-01-02") != "2026-08-29" {
+		t.Fatalf("start %v", g.StartTime)
+	}
+	mlHome := sideBy(g.Markets[2].Sides, models.SideHome)
+	if mlHome.Odds == nil || *mlHome.Odds != 1600 {
+		t.Fatalf("comma moneyline odds %+v", mlHome)
+	}
+}
+
+func TestActionGamesFromScoreboardTagsLeague(t *testing.T) {
+	raw := []byte(`{
+	  "id": 9,
+	  "away_team_id": 1,
+	  "home_team_id": 2,
+	  "start_time": "2026-08-29T16:00:00.000Z",
+	  "teams": [
+	    {"id": 1, "full_name": "Ohio State Buckeyes", "abbr": "OHIO"},
+	    {"id": 2, "full_name": "Texas Longhorns", "abbr": "TEX"}
+	  ],
+	  "markets": {
+	    "15": {
+	      "event": {
+	        "spread": [
+	          {"side":"away","value":-7,"odds":-110,"bet_info":{"tickets":{"percent":58},"money":{"percent":61}}},
+	          {"side":"home","value":7,"odds":-110,"bet_info":{"tickets":{"percent":42},"money":{"percent":39}}}
+	        ]
+	      }
+	    }
+	  }
+	}`)
+	var g actionGame
+	if err := json.Unmarshal(raw, &g); err != nil {
+		t.Fatal(err)
+	}
+	games := actionGamesFromScoreboard(actionScoreboard{Games: []actionGame{g}}, time.Now().UTC(), "action-network", "Action Network", LeagueNCAAF, "http://example/ncaaf", nil)
+	if len(games) != 1 {
+		t.Fatalf("games=%d", len(games))
+	}
+	if games[0].League != LeagueNCAAF {
+		t.Fatalf("league %q", games[0].League)
+	}
+	if games[0].AwayTeam != "Ohio State Buckeyes" || games[0].AwayAbbr != "OHIO" {
+		t.Fatalf("teams %+v", games[0])
+	}
+}
+
+func TestCombineLeagueResultsKeepsNCAAFWhenNFLEmpty(t *testing.T) {
+	got, err := combineLeagueResults("Action Network", []leagueResult{
+		{label: LeagueNFL},
+		{label: LeagueNCAAF, games: []models.GameSplits{{League: LeagueNCAAF, AwayTeam: "A", HomeTeam: "B"}}},
+	})
+	if err != nil {
+		t.Fatalf("empty NFL should not fail when NCAAF has games: %v", err)
+	}
+	if len(got) != 1 || got[0].League != LeagueNCAAF {
+		t.Fatalf("got %+v", got)
 	}
 }
 
